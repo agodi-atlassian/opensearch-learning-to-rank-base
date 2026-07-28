@@ -21,6 +21,7 @@ import java.util.Objects;
 import org.apache.lucene.util.Accountable;
 import org.apache.lucene.util.RamUsageEstimator;
 
+import com.o19s.es.ltr.ranker.LtrRanker;
 import com.o19s.es.ltr.ranker.SparseFeatureVector;
 import com.o19s.es.ltr.ranker.SparseLtrRanker;
 import com.o19s.es.ltr.ranker.normalizer.Normalizer;
@@ -58,6 +59,34 @@ public class NaiveAdditiveDecisionTree extends SparseLtrRanker implements Accoun
     @Override
     public String name() {
         return "naive_additive_decision_tree";
+    }
+
+    /**
+     * Produce a feature vector whose missing/unset slots default to {@code 0.0f} rather than
+     * {@link Float#NaN}.
+     *
+     * <p>Historically (before per-node missing-direction support was added) a feature that did not
+     * match a document was treated as {@code 0.0} at scoring time. Models trained with missing
+     * values imputed to {@code 0} (e.g. XGBoost trained on data where nulls are filled with 0) rely
+     * on that behavior: at inference a missing feature must route through each split exactly as a
+     * real {@code 0.0} would. Using a {@code NaN} default instead routes missing features via the
+     * per-node {@code default_left} flag, which for such models is arbitrary with respect to 0 and
+     * silently changes scores.
+     *
+     * <p>Overriding the default to {@code 0.0f} restores parity for those models. As a consequence
+     * {@link Split#eval(float[])} never observes {@code NaN} for genuinely-missing features, so the
+     * {@code default_left} routing is effectively bypassed, and the explanation output reports a
+     * default value of {@code 0.00} consistently with scoring.
+     */
+    @Override
+    public SparseFeatureVector newFeatureVector(LtrRanker.FeatureVector reuse) {
+        if (reuse != null) {
+            assert reuse instanceof SparseFeatureVector;
+            SparseFeatureVector vector = (SparseFeatureVector) reuse;
+            vector.reset();
+            return vector;
+        }
+        return new SparseFeatureVector(size(), 0.0f);
     }
 
     @Override

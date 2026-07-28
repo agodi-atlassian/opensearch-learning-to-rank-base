@@ -76,37 +76,12 @@ public class XGBoostJsonParserTests extends LuceneTestCase {
         assertEquals(0.2F, tree.score(v), Math.ulp(0.2F));
     }
 
-    public void testMissingFeatureRoutedToYesChild() throws IOException {
-        // "missing" points at the "yes" child (leaf 0.5), which differs from the "no" child.
-        // A missing (NaN) feature must therefore be routed to the yes leaf, mirroring XGBoost.
-        String model = "[{"
-            + "\"nodeid\": 0,"
-            + "\"split\":\"feat1\","
-            + "\"depth\":0,"
-            + "\"split_condition\":100.0,"
-            + "\"yes\":1,"
-            + "\"no\": 2,"
-            + "\"missing\":1,"
-            + "\"children\": ["
-            + "   {\"nodeid\": 1, \"depth\": 1, \"leaf\": 0.5},"
-            + "   {\"nodeid\": 2, \"depth\": 1, \"leaf\": 0.2}"
-            + "]}]";
-
-        FeatureSet set = new StoredFeatureSet("set", singletonList(randomFeature("feat1")));
-        NaiveAdditiveDecisionTree tree = parser.parse(set, model);
-        // A fresh vector leaves feat1 unset (NaN), i.e. the feature is missing.
-        FeatureVector v = tree.newFeatureVector(null);
-        assertEquals(0.5F, tree.score(v), Math.ulp(0.5F));
-        // A present value below the threshold still takes the yes child.
-        v.setFeatureScore(0, 50F);
-        assertEquals(0.5F, tree.score(v), Math.ulp(0.5F));
-        // A present value at/above the threshold takes the no child.
-        v.setFeatureScore(0, 150F);
-        assertEquals(0.2F, tree.score(v), Math.ulp(0.2F));
-    }
-
-    public void testMissingFeatureRoutedToNoChild() throws IOException {
-        // "missing" points at the "no" child (leaf 0.2). A missing (NaN) feature routes there.
+    public void testMissingFeatureTreatedAsZero() throws IOException {
+        // NaiveAdditiveDecisionTree uses a 0.0 default for unset/missing features, so a missing
+        // feature routes through each split exactly as a real 0.0 would (the "missing"/default_left
+        // pointer is intentionally not honored here, to preserve parity with models trained with
+        // missing values imputed to 0). Here threshold = 100.0, so 0.0 < 100.0 takes the yes child.
+        // Note the "missing" pointer below points at the "no" child, which is deliberately ignored.
         String model = "[{"
             + "\"nodeid\": 0,"
             + "\"split\":\"feat1\","
@@ -122,7 +97,40 @@ public class XGBoostJsonParserTests extends LuceneTestCase {
 
         FeatureSet set = new StoredFeatureSet("set", singletonList(randomFeature("feat1")));
         NaiveAdditiveDecisionTree tree = parser.parse(set, model);
+        // A fresh vector leaves feat1 unset -> treated as 0.0 -> 0.0 < 100.0 -> yes child (0.5).
         FeatureVector v = tree.newFeatureVector(null);
+        assertEquals(0.5F, tree.score(v), Math.ulp(0.5F));
+        // A present value at/above the threshold still takes the no child.
+        v.setFeatureScore(0, 150F);
+        assertEquals(0.2F, tree.score(v), Math.ulp(0.2F));
+        // Explicitly setting the feature to 0.0 yields the same result as leaving it missing.
+        v.setFeatureScore(0, 0.0F);
+        assertEquals(0.5F, tree.score(v), Math.ulp(0.5F));
+    }
+
+    public void testMissingFeatureMatchesExplicitZeroRouting() throws IOException {
+        // With threshold = -1.0, a real 0.0 is >= threshold and takes the "no" child (0.2). A missing
+        // feature must produce the identical route because it is treated as 0.0.
+        String model = "[{"
+            + "\"nodeid\": 0,"
+            + "\"split\":\"feat1\","
+            + "\"depth\":0,"
+            + "\"split_condition\":-1.0,"
+            + "\"yes\":1,"
+            + "\"no\": 2,"
+            + "\"missing\":1,"
+            + "\"children\": ["
+            + "   {\"nodeid\": 1, \"depth\": 1, \"leaf\": 0.5},"
+            + "   {\"nodeid\": 2, \"depth\": 1, \"leaf\": 0.2}"
+            + "]}]";
+
+        FeatureSet set = new StoredFeatureSet("set", singletonList(randomFeature("feat1")));
+        NaiveAdditiveDecisionTree tree = parser.parse(set, model);
+        // Missing feature -> treated as 0.0 -> 0.0 >= -1.0 -> no child (0.2), NOT the missing=yes pointer.
+        FeatureVector v = tree.newFeatureVector(null);
+        assertEquals(0.2F, tree.score(v), Math.ulp(0.2F));
+        // Explicit 0.0 routes the same way.
+        v.setFeatureScore(0, 0.0F);
         assertEquals(0.2F, tree.score(v), Math.ulp(0.2F));
     }
 

@@ -102,7 +102,7 @@ public class XGBoostRawJsonParserTests extends LuceneTestCase {
         assertEquals(10.0, tree.score(featureVector), Math.ulp(0.1F));
     }
 
-    public void testMissingFeatureHonorsDefaultLeft() throws IOException {
+    public void testMissingFeatureTreatedAsZero() throws IOException {
         String model = "{"
             + "    \"learner\":{"
             + "        \"attributes\":{},"
@@ -121,7 +121,12 @@ public class XGBoostRawJsonParserTests extends LuceneTestCase {
             + "                \"categories_nodes\":[],"
             + "                \"categories_segments\":[],"
             + "                \"categories_sizes\":[],"
-            + "                \"default_left\":[1, 0, 0],"
+            // default_left = 0 for the root: under the older "honor default_left" behavior a missing
+            // feature would be routed RIGHT (to node 1, weight 10). This test asserts the current
+            // behavior where a missing feature is instead treated as 0.0 and therefore routed the
+            // same way a real 0.0 would be (0.0 < threshold 3 -> LEFT, to node 2, weight 0),
+            // regardless of default_left. This preserves parity with models trained on 0-imputed data.
+            + "                \"default_left\":[0, 0, 0],"
             + "                \"id\":0,"
             + "                \"left_children\":[2, -1, -1],"
             + "                \"loss_changes\":[0E0, 0E0, 0E0],"
@@ -157,10 +162,13 @@ public class XGBoostRawJsonParserTests extends LuceneTestCase {
 
         FeatureSet set = new StoredFeatureSet("set", singletonList(randomFeature("feat1")));
         NaiveAdditiveDecisionTree tree = parser.parse(set, model);
-        // A fresh vector leaves feat1 missing (NaN) -> default_left routes it to node 2 (score 0.0).
+        // A fresh vector leaves feat1 missing -> treated as 0.0 -> 0.0 < threshold 3 -> node 2 (0.0).
         FeatureVector featureVector = tree.newFeatureVector(null);
         assertEquals(0.0, tree.score(featureVector), Math.ulp(0.1F));
-        // Present values still branch on the threshold as usual.
+        // Explicitly setting the feature to 0.0 routes identically to the missing case.
+        featureVector.setFeatureScore(0, 0.0F);
+        assertEquals(0.0, tree.score(featureVector), Math.ulp(0.1F));
+        // Present values still branch on the threshold as usual (4 >= 3 -> node 1, weight 10).
         featureVector.setFeatureScore(0, 4);
         assertEquals(10.0, tree.score(featureVector), Math.ulp(0.1F));
     }

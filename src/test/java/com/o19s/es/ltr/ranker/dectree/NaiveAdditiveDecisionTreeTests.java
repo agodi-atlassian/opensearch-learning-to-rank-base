@@ -77,6 +77,39 @@ public class NaiveAdditiveDecisionTreeTests extends LuceneTestCase {
         assertEquals(expected, ranker.score(vector), Math.ulp(expected));
     }
 
+    public void testMissingFeatureDefaultsToZero() {
+        // Build a single split on feature 0 with threshold 5.0:
+        //   value < 5.0  -> left leaf  (1.0)
+        //   value >= 5.0 -> right leaf (2.0)
+        // defaultLeft is set to false so that, under the older "honor default_left" behavior, a
+        // missing feature would route RIGHT (2.0). This test asserts the current behavior: a missing
+        // feature is treated as 0.0, so 0.0 < 5.0 routes LEFT (1.0), identical to an explicit 0.0.
+        NaiveAdditiveDecisionTree.Leaf left = new NaiveAdditiveDecisionTree.Leaf(1.0f);
+        NaiveAdditiveDecisionTree.Leaf right = new NaiveAdditiveDecisionTree.Leaf(2.0f);
+        NaiveAdditiveDecisionTree.Split split = new NaiveAdditiveDecisionTree.Split(left, right, 0, 5.0f, false);
+        NaiveAdditiveDecisionTree tree = new NaiveAdditiveDecisionTree(
+            new NaiveAdditiveDecisionTree.Node[] { split },
+            new float[] { 1.0f },
+            1,
+            Normalizers.get(Normalizers.NOOP_NORMALIZER_NAME)
+        );
+
+        // The tree's feature vector must default missing slots to 0.0 (not NaN).
+        LtrRanker.FeatureVector missing = tree.newFeatureVector(null);
+        assertEquals(0.0f, missing.getDefaultScore(), 0.0f);
+        assertEquals(1.0f, tree.score(missing), Math.ulp(1.0f));
+
+        // Explicit 0.0 routes identically to the missing case.
+        LtrRanker.FeatureVector zero = tree.newFeatureVector(null);
+        zero.setFeatureScore(0, 0.0f);
+        assertEquals(tree.score(missing), tree.score(zero), 0.0f);
+
+        // A present value at/above the threshold still routes right.
+        LtrRanker.FeatureVector present = tree.newFeatureVector(null);
+        present.setFeatureScore(0, 6.0f);
+        assertEquals(2.0f, tree.score(present), Math.ulp(2.0f));
+    }
+
     public void testSigmoidScore() throws IOException {
         NaiveAdditiveDecisionTree ranker = parseTreeModel("simple_tree.txt", Normalizers.get(Normalizers.SIGMOID_NORMALIZER_NAME));
         LtrRanker.FeatureVector vector = ranker.newFeatureVector(null);
